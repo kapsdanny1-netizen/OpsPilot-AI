@@ -1,0 +1,239 @@
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["multiSchema"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id                String       @id @default(cuid())
+  name              String
+  slug              String       @unique
+  plan              Plan         @default(TRIAL)
+  seatLimit         Int          @default(5)
+  creditBalance     Int          @default(1000) // AI usage credits
+  autoAssignEnabled Boolean      @default(false)
+  briefSendTime     String       @default("06:30")
+  enterpriseConfig  Json?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+  users             Membership[]
+  tasks             Task[]
+  meetings          Meeting[]
+  kpis              KpiMetric[]
+  briefs            DailyBrief[]
+  integrations      Integration[]
+  auditLogs         AuditLog[]
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  emailVerified DateTime?
+  passwordHash  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  memberships   Membership[]
+  assignedTasks Task[]    @relation("AssignedTo")
+  createdTasks  Task[]    @relation("CreatedBy")
+  briefs        DailyBrief[]
+  accounts      Account[]
+  sessions      Session[]
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  role           Role         @default(MEMBER)
+  createdAt      DateTime     @default(now())
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+  @@index([userId])
+}
+
+model Task {
+  id             String       @id @default(cuid())
+  organizationId String
+  title          String
+  description    String?      @db.Text
+  status         TaskStatus   @default(TODO)
+  priority       Priority     @default(MEDIUM)
+  source         TaskSource   @default(MANUAL)
+  dueDate        DateTime?
+  assignedToId   String?
+  createdById    String?
+  meetingId      String?
+  aiConfidence   Float?
+  aiRationale    String?      @db.Text
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignedTo     User?        @relation("AssignedTo", fields: [assignedToId], references: [id])
+  createdBy      User?        @relation("CreatedBy", fields: [createdById], references: [id])
+  meeting        Meeting?     @relation(fields: [meetingId], references: [id])
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId])
+  @@index([assignedToId])
+  @@index([status])
+  @@index([priority])
+  @@index([dueDate])
+}
+
+model Meeting {
+  id             String       @id @default(cuid())
+  organizationId String
+  title          String
+  transcriptUrl  String?
+  transcriptText String?      @db.Text
+  summary        String?      @db.Text
+  occurredAt     DateTime
+  processedAt    DateTime?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tasks          Task[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organizationId])
+  @@index([occurredAt])
+}
+
+model KpiMetric {
+  id             String       @id @default(cuid())
+  organizationId String
+  name           String
+  value          Float
+  target         Float?
+  unit           String?
+  recordedAt     DateTime     @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, name])
+  @@index([recordedAt])
+}
+
+model DailyBrief {
+  id             String       @id @default(cuid())
+  organizationId String
+  userId         String
+  date           DateTime     @db.Date
+  content        String       @db.Text // rendered markdown/JSON brief
+  structured     Json? // validated structured output
+  risks          Json? // structured risk/bottleneck list
+  modelUsed      String
+  tokensUsed     Int?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, userId, date])
+  @@index([organizationId])
+  @@index([userId])
+}
+
+model Integration {
+  id             String       @id @default(cuid())
+  organizationId String
+  provider       String // google_calendar, outlook, slack, gmail
+  status         String       @default("connected")
+  accessTokenEnc String       @db.Text
+  refreshTokenEnc String?     @db.Text
+  meta           Json?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, provider])
+  @@index([organizationId])
+}
+
+model AuditLog {
+  id             String       @id @default(cuid())
+  organizationId String
+  actorId        String? // null if system/AI actor
+  action         String
+  metadata       Json?
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([actorId])
+  @@index([createdAt])
+}
+
+enum Plan {
+  TRIAL
+  STARTER
+  PRO
+  ENTERPRISE
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  DONE
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum TaskSource {
+  MANUAL
+  MEETING
+  EMAIL
+  AI_GENERATED
+}

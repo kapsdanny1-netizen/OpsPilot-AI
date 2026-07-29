@@ -1,0 +1,72 @@
+version: "3.8"
+services:
+  postgres:
+    image: postgres:15-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: opspilot
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+
+  # FreeLLMAPI proxy - replace image with your actual proxy implementation
+  # This service is critical: OpsPilot AI's gateway expects it at FREELLMAPI_BASE_URL
+  # For local dev: FREELLMAPI_BASE_URL=http://localhost:3001/v1
+  # For staging with tunnel: use Cloudflare Tunnel or ngrok but not for prod
+  freellmapi:
+    image: ghcr.io/your-org/freellmapi-proxy:latest
+    build:
+      context: ./freellmapi-proxy
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      FREELLMAPI_API_KEY: ${FREELLMAPI_API_KEY:-sk-local-dev}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    ports:
+      - "3001:3001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/opspilot?schema=public
+      REDIS_URL: redis://redis:6379
+      AUTH_SECRET: ${AUTH_SECRET:-dev-secret-please-change-32-chars}
+      AUTH_URL: http://localhost:3000
+      FREELLMAPI_BASE_URL: http://freellmapi:3001/v1
+      FREELLMAPI_API_KEY: ${FREELLMAPI_API_KEY:-sk-local-dev}
+      FREELLMAPI_PROTOCOL: ${FREELLMAPI_PROTOCOL:-openai}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+      freellmapi:
+        condition: service_started
+
+volumes:
+  pgdata:
